@@ -1,127 +1,194 @@
 # Bitwarden EU per Obsidian
 
-Collega Obsidian al tuo vault Bitwarden ospitato sul **cloud europeo** (`vault.bitwarden.eu`). Il plugin parla direttamente con le API Bitwarden EU (`identity.bitwarden.eu` e `api.bitwarden.eu`) e decritta il vault in locale: le password non passano da nessun altro servizio.
+Usa il tuo vault [Bitwarden](https://bitwarden.com) sul **cloud europeo** (`vault.bitwarden.eu`) da Obsidian e dal terminale: cerca e copia credenziali, inseriscile nelle note, crea e modifica elementi.
 
-## Cosa fa
+Il plugin parla direttamente con i server Bitwarden EU e cifra e decifra tutto sul tuo dispositivo, come le app ufficiali: le password non passano da nessun altro servizio. Funziona su desktop e su mobile.
 
-- **Cerca e copia** (icona chiave nella barra laterale o comando): cerchi un elemento e copi username, password, codice TOTP, URL, campi personalizzati o dati della carta. Gli appunti vengono svuotati dopo 30 secondi (configurabile).
-- **Scheda credenziale nella nota**: il comando *Inserisci scheda credenziale* scrive nella nota solo l'id dell'elemento:
+- [Installazione](#installazione)
+- [Configurazione](#configurazione)
+- [Uso in Obsidian](#uso-in-obsidian)
+- [Uso da terminale: `bweu`](#uso-da-terminale-bweu)
+- [Sicurezza](#sicurezza)
+- [Limiti](#limiti)
+- [Sviluppo](#sviluppo)
 
-  ````markdown
-  ```bitwarden
-  id: 3f1c2a9e-....
-  # Posta — lorenzo
-  ```
-  ````
+## Installazione
 
-  In lettura diventa una scheda con username, password mascherata, codice TOTP che si aggiorna e pulsanti *Copia*. Se il vault è bloccato mostra il pulsante *Sblocca*. Nessun segreto viene salvato nel file.
-- **Inserimento diretto**: username, link al sito, codice TOTP corrente o (se proprio serve) la password in chiaro nella posizione del cursore.
-- **Scrittura nel vault**:
-  - *Nuovo elemento*: crea un login (username, password con generatore, TOTP, URL, note, cartella, preferito) o una nota sicura. Puoi anche creare una cartella nuova al volo.
-  - *Nuovo elemento dalla selezione*: il testo selezionato nella nota diventa una nota sicura in Bitwarden e al suo posto viene inserita la scheda `bitwarden`.
-  - *Modifica o elimina elemento* (o il pulsante *Modifica* nella scheda): cambi i campi e salvi; *Sposta nel cestino* (con conferma) lo manda nel cestino di Bitwarden, da cui puoi ripristinarlo dalla web app per 30 giorni.
-  - Quando cambi una password, quella vecchia finisce nella cronologia password dell'elemento, come nelle app ufficiali.
-  - Se l'elemento è stato modificato altrove dopo l'ultima sincronizzazione, il salvataggio viene rifiutato: esegui *Sincronizza vault* e riprova.
-- **Blocco automatico** dopo 15 minuti di inattività (configurabile), blocco manuale dalla barra di stato (🔒/🔓).
-
-Funziona anche su Obsidian mobile.
+Segui i passi nel [README principale](../../README.md#installare-un-plugin): compili il repo e copi `main.js`, `manifest.json` e `styles.css` in `<tuo vault>/.obsidian/plugins/bitwarden-eu/`, poi attivi **Bitwarden EU** in *Impostazioni → Plugin della community*.
 
 ## Configurazione
 
-1. Nella web app [vault.bitwarden.eu](https://vault.bitwarden.eu): **Impostazioni → Sicurezza → Chiavi → Visualizza chiave API**. Ti servono `client_id` e `client_secret` ([guida ufficiale](https://bitwarden.com/help/personal-api-key/)).
-2. In Obsidian, impostazioni del plugin: server *Bitwarden Cloud EU* (predefinito), email dell'account e `client_id`.
-3. Decidi se salvare il `client_secret` (opzione *Ricorda client_secret*, disattiva di default). Se lo salvi finisce in chiaro in `.obsidian/plugins/bitwarden-eu/data.json`, quindi anche nei backup e in Obsidian Sync/iCloud/git del vault.
-4. Esegui *Bitwarden EU: Sblocca vault* e inserisci la master password.
+### 1. Prendi la chiave API
 
-## Da terminale: `bweu`
+Nella web app [vault.bitwarden.eu](https://vault.bitwarden.eu): **Impostazioni → Sicurezza → Chiavi → Visualizza chiave API**. Ti servono `client_id` e `client_secret` ([guida di Bitwarden](https://bitwarden.com/help/personal-api-key/)).
 
-Lo stesso codice del plugin è disponibile come comando `bweu`, con le stesse funzioni di lettura e scrittura. Serve Node.js 20 o superiore.
+### 2. Impostazioni del plugin
+
+| Impostazione | Default | Note |
+| --- | --- | --- |
+| Server | Bitwarden Cloud EU | Si può scegliere anche il cloud US o un server self-hosted (URL identity e URL API) |
+| Email dell'account | | Serve per derivare la chiave dalla master password |
+| client_id | | Inizia con `user.` |
+| Ricorda client_secret | disattivo | Se attivo, il `client_secret` viene salvato **in chiaro** in `.obsidian/plugins/bitwarden-eu/data.json`, quindi anche nei backup e nella sincronizzazione del vault. Se disattivo, viene chiesto a ogni sblocco |
+| Blocco automatico (minuti) | 15 | Dopo questo tempo di inattività il vault si blocca. `0` = mai |
+| Pulizia appunti (secondi) | 30 | Dopo aver copiato un segreto, gli appunti vengono svuotati. `0` = mai |
+
+### 3. Sblocca
+
+Esegui il comando **Bitwarden EU: Sblocca vault** (oppure clic su 🔒 Bitwarden nella barra di stato) e inserisci la master password.
+
+## Uso in Obsidian
+
+Tutti i comandi sono nella palette (`Ctrl/Cmd + P`) con il prefisso **Bitwarden EU:**. Se il vault è bloccato, il comando chiede prima la master password.
+
+### Leggere
+
+| Comando | Cosa fa |
+| --- | --- |
+| Cerca e copia negli appunti | Cerchi un elemento e scegli cosa copiare: username, password, codice TOTP, URL, note, campi personalizzati, numero carta o CVV. Si apre anche dall'icona chiave nella barra laterale |
+| Inserisci scheda credenziale (blocco bitwarden) | Inserisce nella nota una scheda collegata all'elemento (vedi sotto) |
+| Inserisci username | Scrive lo username nella posizione del cursore |
+| Inserisci link al sito | Scrive `[Nome](https://…)` |
+| Inserisci codice TOTP corrente | Scrive il codice a 6 cifre valido in questo momento |
+| Inserisci password in chiaro nella nota | Scrive la password nel testo. Usalo solo se sai cosa fai: la nota la conterrà in chiaro |
+
+### Scheda credenziale
+
+Nella nota viene salvato solo l'id dell'elemento, mai un segreto:
+
+````markdown
+```bitwarden
+id: 3f1c2a9e-....
+# Posta — lorenzo
+```
+````
+
+In modalità lettura diventa una scheda con username, password mascherata, codice TOTP che si aggiorna da solo, URL, pulsanti **Copia** e **Modifica**. Se il vault è bloccato la scheda mostra un pulsante **Sblocca**.
+
+### Scrivere
+
+| Comando | Cosa fa |
+| --- | --- |
+| Nuovo elemento | Crea un login (nome, username, password, TOTP, URL, note, cartella, preferito) o una nota sicura. Il pulsante 🎲 genera una password casuale di 20 caratteri. Nell'elenco delle cartelle c'è anche *Nuova cartella…* |
+| Nuovo elemento dalla selezione | Il testo selezionato diventa una nota sicura in Bitwarden e nella nota resta solo la scheda `bitwarden` |
+| Modifica o elimina elemento | Apre lo stesso modulo per un elemento esistente (anche dal pulsante *Modifica* nella scheda). **Sposta nel cestino** chiede conferma con un secondo clic; l'elemento si può ripristinare dalla web app per 30 giorni |
+
+Quando cambi una password, quella vecchia finisce nella cronologia password dell'elemento. Se l'elemento è stato modificato altrove dopo l'ultima sincronizzazione, il salvataggio viene rifiutato: esegui **Sincronizza vault** e riprova.
+
+### Blocco e sincronizzazione
+
+| Comando | Cosa fa |
+| --- | --- |
+| Sblocca vault / Blocca vault | Anche con un clic su 🔒/🔓 Bitwarden nella barra di stato |
+| Sincronizza vault | Scarica le modifiche fatte altrove. Non chiede la master password finché il vault è sbloccato |
+
+## Uso da terminale: `bweu`
+
+`bweu` è un comando con le stesse funzioni del plugin, utile negli script e con Claude Code. Usa lo stesso codice del plugin.
 
 ### Installazione
 
+Dalla cartella del repo, dopo aver compilato (vedi [README principale](../../README.md#installare-un-plugin)):
+
 ```bash
-git clone https://github.com/ifeldr/obsidian-plugin.git   # oppure git pull se l'hai già
-cd obsidian-plugin
-npm install
-npm run build
 npm install -g ./plugins/bitwarden-eu
-bweu --help
+bweu --version
 ```
 
-### Primo accesso
+Per aggiornarlo: `git pull && npm install && npm run build`. Il comando installato punta già alla cartella del repo, quindi non serve reinstallarlo.
+
+### Configurazione e sblocco
 
 ```bash
 bweu config --email tua@email.eu --client-id user.xxxxxxxx-xxxx-…
-eval "$(bweu unlock)"                 # bash/zsh: chiede client_secret e master password
-# PowerShell: $env:BWEU_SESSION = bweu unlock --raw
 ```
 
-`bweu unlock` salva la sessione cifrata in `~/.config/bitwarden-eu/session.json` (su Windows in `%APPDATA%\bitwarden-eu`) e stampa la chiave per decifrarla, che vive solo nella variabile `BWEU_SESSION` della shell. Sul disco non finisce nulla in chiaro: né master password, né `client_secret`, né chiavi. Chiudendo la shell la chiave sparisce; `bweu lock` cancella anche il file.
+Poi sblocca il vault. Ti verranno chiesti `client_secret` e master password:
 
-Per gli script si può evitare il prompt con `BW_CLIENTSECRET` e `--passwordenv NOME_VARIABILE` o `--passwordfile FILE`.
+```bash
+# bash / zsh
+eval "$(bweu unlock)"
+```
+
+```powershell
+# PowerShell
+$env:BWEU_SESSION = bweu unlock --raw
+```
+
+Lo sblocco vale per quella finestra del terminale: `bweu unlock` salva la sessione **cifrata** in `~/.config/bitwarden-eu/` (su Windows `%APPDATA%\bitwarden-eu`) e la chiave per decifrarla resta solo nella variabile `BWEU_SESSION`. Chiudendo il terminale la chiave sparisce; `bweu lock` cancella anche il file.
+
+Negli script puoi evitare le domande con la variabile `BW_CLIENTSECRET` e l'opzione `--passwordenv NOME_VARIABILE` o `--passwordfile FILE`.
 
 ### Comandi
 
+| Comando | Cosa fa |
+| --- | --- |
+| `bweu list [--search TESTO] [--folder NOME]` | Elenca gli elementi, senza segreti |
+| `bweu get <campo> <elemento>` | Stampa un campo: `username`, `password`, `totp`, `uri`, `notes`, `field:NOME` o `item` (tutto l'elemento in JSON) |
+| `bweu create login --name N [opzioni]` | Crea un login |
+| `bweu create note --name N [--notes TESTO]` | Crea una nota sicura |
+| `bweu edit <elemento> [opzioni]` | Modifica un elemento; cambia solo i campi indicati |
+| `bweu delete <elemento>` | Sposta nel cestino (ripristinabile per 30 giorni) |
+| `bweu folders` | Elenca le cartelle |
+| `bweu generate [--length N] [--no-symbols]` | Genera una password |
+| `bweu status` / `bweu lock` | Stato della sessione / blocco |
+| `bweu config` | Mostra o cambia la configurazione |
+
+`<elemento>` può essere l'id, il nome esatto o un testo che individua un solo elemento (nome, username, cartella o URL). Se corrisponde a più elementi, `bweu` elenca gli id tra cui scegliere.
+
+Opzioni di `create` ed `edit`: `--name`, `--username`, `--password` (oppure `--generate` con `--length`), `--totp`, `--uri` (ripetibile), `--notes`, `--folder` (la crea se non esiste), `--favorite`, `--unfavorite`, `--no-folder`. Con `--notes -` o `--password -` il valore viene letto dallo standard input.
+
+Tutti i comandi accettano `--json`. In caso di errore `bweu` esce con codice 1 e scrive il messaggio su stderr. `bweu --help` mostra l'elenco completo.
+
+Esempi:
+
 ```bash
-bweu list                                  # tutti gli elementi (senza segreti)
-bweu list --search banca --json
-bweu get password "Posta"                  # id, nome esatto o testo che individua un solo elemento
+bweu list --search banca
+bweu get password "Posta"
 bweu get totp github.com
-bweu get item <id>                         # tutto l'elemento in JSON
-bweu get field:PIN "Banca"                 # campo personalizzato
-
 bweu create login --name "Forum" --username lorenzo --generate --uri https://forum.example.eu --folder Siti
-bweu create note --name "Codici di recupero" --notes - < codici.txt
 bweu edit "Forum" --password "nuova" --favorite
-bweu delete "Forum"                        # nel cestino, ripristinabile per 30 giorni
-
-bweu folders
-bweu generate --length 24
-bweu status
-bweu lock
+bweu create note --name "Codici di recupero" --notes - < codici.txt
+bweu delete "Forum"
 ```
 
-Tutti i comandi accettano `--json`. Gli errori escono con codice 1 e un messaggio su stderr; se un nome corrisponde a più elementi, `bweu` elenca gli id tra cui scegliere.
+### Con Claude Code
 
-### Con Claude Code o altri agenti
-
-Sblocca il vault nella tua shell e avvia l'agente da quella stessa shell: erediterà `BWEU_SESSION` e potrà usare `bweu` senza mai vedere la master password. Ricorda che potrà comunque leggere le password con `bweu get password`, quindi digli di chiederti conferma prima di mostrarle o modificarle.
+Sblocca il vault in un terminale e avvia `claude` da quello stesso terminale: Claude Code eredita `BWEU_SESSION` e può usare `bweu` senza conoscere la master password. Tieni presente che potrà leggere le password con `bweu get password`: chiedigli di domandarti conferma prima di mostrarle o modificarle.
 
 ## Sicurezza
 
-- La master password non viene mai salvata: serve solo a derivare la chiave (PBKDF2-SHA256 o Argon2id, come configurato nel tuo account) e viene scartata subito.
-- Il vault decrittato e le chiavi restano solo in memoria e vengono cancellati al blocco, alla chiusura di Obsidian o alla disattivazione del plugin. Finché il vault è sbloccato resta in memoria anche il `client_secret`, per rinnovare l'accesso senza chiederlo di nuovo.
-- Ogni modifica viene cifrata in locale (AES-256-CBC + HMAC-SHA256) con la chiave dell'elemento, dell'organizzazione o dell'account, esattamente come fanno le app ufficiali: al server arrivano solo dati cifrati.
-- Quando modifichi un elemento, il plugin ricifra solo i campi cambiati e rimanda invariato tutto il resto (campi personalizzati, passkey, allegati, dati di carte e identità).
-- La chiave API permette di scaricare il vault **cifrato**: senza master password non si leggono i dati. Se pensi che sia stata esposta, ruotala dalla web app.
+- La **master password** non viene mai salvata, né dal plugin né da `bweu`: serve solo a derivare la chiave (PBKDF2-SHA256 o Argon2id, come impostato nel tuo account).
+- In **Obsidian**, vault decrittato e chiavi restano solo in memoria e vengono cancellati al blocco, alla chiusura di Obsidian o alla disattivazione del plugin. Finché il vault è sbloccato resta in memoria anche il `client_secret`, per rinnovare l'accesso.
+- Con **`bweu`**, su disco c'è solo la configurazione (server, email, `client_id`) in chiaro; la sessione è cifrata con la chiave in `BWEU_SESSION`.
+- Le **modifiche** vengono cifrate sul dispositivo (AES-256-CBC + HMAC-SHA256) con la chiave dell'elemento, dell'organizzazione o dell'account: al server arrivano solo dati cifrati. Vengono ricifrati solo i campi cambiati, il resto (campi personalizzati, passkey, allegati, carte, identità) resta identico.
+- La **chiave API** permette di scaricare il vault cifrato ma non di leggerlo senza master password. Se pensi che sia stata esposta, ruotala dalla web app.
 
-## Limiti attuali
+## Limiti
 
-- Si creano solo login e note sicure, e solo nel vault personale (non in un'organizzazione). Gli elementi delle organizzazioni si possono modificare se hai i permessi.
-- Di carte, identità e chiavi SSH si modificano solo nome, cartella, preferito e note; i campi personalizzati si leggono ma non si modificano.
-- Le modifiche fatte altrove compaiono dopo *Sincronizza vault* (non serve la master password finché il vault è sbloccato).
+- Si creano solo login e note sicure, e solo nel vault personale. Gli elementi delle organizzazioni si possono modificare se hai i permessi.
+- Di carte, identità e chiavi SSH si modificano solo nome, cartella, preferito e note.
+- I campi personalizzati si leggono ma non si modificano.
 - Codici Steam Guard non supportati.
-- Account con login SSO o Key Connector (senza master password) non supportati.
+- Account senza master password (login SSO o Key Connector) non supportati.
 
 ## Sviluppo
 
 ```bash
-npm install                      # dalla radice del repo
-npm run dev -w plugins/bitwarden-eu
+npm install                            # dalla radice del repo
+npm run dev -w plugins/bitwarden-eu    # ricompila plugin e bweu a ogni modifica
 npm test -w plugins/bitwarden-eu
 ```
 
-Struttura del codice:
-
 | File | Contenuto |
 | --- | --- |
-| `src/api.ts` | Client HTTP minimale (login con chiave API, prelogin, sync) e URL EU/US |
-| `src/crypto.ts` | KDF, HKDF, EncString AES-CBC+HMAC e RSA-OAEP con WebCrypto |
-| `src/vault.ts` | Decrittazione di elementi personali, di organizzazione e con chiave per-elemento |
-| `src/session.ts` | Sblocco e sessione: token, sincronizzazione, creazione, modifica, cestino |
-| `src/writer.ts` | Costruzione delle richieste cifrate di creazione/modifica e generatore di password |
-| `src/totp.ts` | Generazione TOTP (RFC 6238) |
-| `src/cli/` | Comando `bweu`: argomenti, prompt, sessione cifrata su disco |
-| `src/main.ts`, `src/ui.ts`, `src/settings.ts` | Comandi, modali, scheda nel blocco `bitwarden`, impostazioni |
+| `src/api.ts` | Client HTTP minimale (login con chiave API, sync, creazione, modifica, cestino) e URL EU/US |
+| `src/crypto.ts` | KDF, HKDF, cifratura AES-CBC+HMAC e RSA-OAEP con WebCrypto |
+| `src/vault.ts` | Decrittazione di elementi personali, di organizzazione e con chiave propria |
+| `src/writer.ts` | Richieste cifrate di creazione e modifica, generatore di password |
+| `src/session.ts` | Sblocco e sessione: token, sincronizzazione, scrittura |
+| `src/totp.ts` | Codici TOTP (RFC 6238) |
+| `src/main.ts`, `src/ui.ts`, `src/settings.ts` | Plugin Obsidian: comandi, finestre, scheda `bitwarden`, impostazioni |
+| `src/cli/` | Comando `bweu` |
 
-I test (`test/`) cifrano dati nel formato Bitwarden con il modulo `node:crypto`, in modo indipendente dal codice del plugin, e verificano che il plugin li decritti correttamente; per la scrittura un server finto decritta con `node:crypto` quello che il plugin invia. `test/cli.test.ts` avvia `bweu` come processo separato contro un server HTTP locale e prova ogni comando.
+I test in `test/` cifrano i dati nel formato Bitwarden con `node:crypto`, indipendentemente dal codice del plugin, e usano un server Bitwarden finto per verificare lettura e scrittura. `test/cli.test.ts` avvia `bweu` come processo separato e prova ogni comando.
