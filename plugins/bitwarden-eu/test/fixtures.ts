@@ -37,3 +37,11 @@ export function encType4(plain: Buffer, publicKey: nc.KeyObject): string {
 	const ct = nc.publicEncrypt({ key: publicKey, padding: nc.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha1" }, plain);
 	return `4.${ct.toString("base64")}`;
 }
+
+export function decType2(enc: string, key: { enc: Buffer; mac: Buffer }): string {
+	const [iv, ct, mac] = enc.slice(2).split("|").map((p) => Buffer.from(p, "base64"));
+	const expected = nc.createHmac("sha256", key.mac).update(Buffer.concat([iv, ct])).digest();
+	if (!enc.startsWith("2.") || !expected.equals(mac)) throw new Error("bad MAC");
+	const d = nc.createDecipheriv("aes-256-cbc", key.enc, iv);
+	return Buffer.concat([d.update(ct), d.final()]).toString("utf8");
+}

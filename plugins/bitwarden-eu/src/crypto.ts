@@ -201,3 +201,23 @@ export async function decryptUserKey(encUserKey: string, masterKey: Uint8Array):
 		throw new Error("Master password errata (impossibile decrittare la chiave del vault)");
 	}
 }
+
+export function randomBytes(n: number): Uint8Array {
+	const out = new Uint8Array(n);
+	globalThis.crypto.getRandomValues(out);
+	return out;
+}
+
+/** Encrypt to a type-2 EncString (AES-256-CBC + HMAC-SHA256), the format every current Bitwarden client writes. */
+export async function encryptSymmetric(plain: Uint8Array, key: SymmetricKey): Promise<string> {
+	if (!key.macKey) throw new Error("Chiave senza MAC: impossibile cifrare");
+	const iv = randomBytes(16);
+	const k = await subtle().importKey("raw", buf(key.encKey), { name: "AES-CBC" }, false, ["encrypt"]);
+	const ct = new Uint8Array(await subtle().encrypt({ name: "AES-CBC", iv: buf(iv) }, k, buf(plain)));
+	const mac = await hmacSha256(key.macKey, concat(iv, ct));
+	return `2.${bytesToB64(iv)}|${bytesToB64(ct)}|${bytesToB64(mac)}`;
+}
+
+export async function encryptString(plain: string, key: SymmetricKey): Promise<string> {
+	return encryptSymmetric(utf8(plain), key);
+}

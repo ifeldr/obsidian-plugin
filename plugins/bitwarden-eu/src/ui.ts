@@ -1,5 +1,6 @@
 import { App, FuzzySuggestModal, Modal, Setting, SuggestModal } from "obsidian";
-import { CipherType, VaultItem } from "./vault";
+import { CipherType, Folder, VaultItem } from "./vault";
+import { ItemDraft, generatePassword } from "./writer";
 
 export class UnlockModal extends Modal {
 	private password = "";
@@ -137,5 +138,189 @@ export class FieldSuggestModal extends SuggestModal<FieldChoice> {
 
 	onChooseSuggestion(c: FieldChoice): void {
 		this.onPick(c);
+	}
+}
+
+export interface EditCallbacks {
+	save: (draft: ItemDraft, newFolderName: string | null) => Promise<void>;
+	trash?: () => Promise<void>;
+}
+
+const NEW_FOLDER = "__new__";
+
+/** Create or edit a login / secure note. Stays open and shows the error if saving fails. */
+export class ItemEditModal extends Modal {
+	private newFolderName = "";
+	private busy = false;
+	private errorEl!: HTMLElement;
+
+	constructor(
+		app: App,
+		private readonly draft: ItemDraft,
+		private readonly folders: Folder[],
+		private readonly isNew: boolean,
+		private readonly cb: EditCallbacks,
+	) {
+		super(app);
+	}
+
+	onOpen(): void {
+		this.render();
+	}
+
+	private render(): void {
+		const { contentEl } = this;
+		const d = this.draft;
+		contentEl.empty();
+		contentEl.addClass("bitwarden-eu-edit");
+		this.titleEl.setText(this.isNew ? "Nuovo elemento Bitwarden" : `Modifica “${d.name}”`);
+		const isLogin = d.type === CipherType.Login;
+
+		if (this.isNew) {
+			new Setting(contentEl).setName("Tipo").addDropdown((dd) =>
+				dd
+					.addOption(String(CipherType.Login), "Login")
+					.addOption(String(CipherType.SecureNote), "Nota sicura")
+					.setValue(String(d.type))
+					.onChange((v) => {
+						d.type = Number(v) as CipherType;
+						this.render();
+					}),
+			);
+		} else if (!isLogin) {
+			contentEl.createEl("p", {
+				text: "Per questo tipo di elemento puoi modificare nome, cartella, preferito e note; gli altri campi restano invariati.",
+				cls: "bitwarden-eu-muted",
+			});
+		}
+
+		new Setting(contentEl).setName("Nome").addText((t) => {
+			t.setValue(d.name).onChange((v) => (d.name = v));
+			if (this.isNew) window.setTimeout(() => t.inputEl.focus(), 0);
+		});
+
+		new Setting(contentEl).setName("Cartella").addDropdown((dd) => {
+			dd.addOption("", "Nessuna cartella");
+			for (const f of this.folders) dd.addOption(f.id, f.name);
+			dd.addOption(NEW_FOLDER, "Nuova cartella…");
+			dd.setValue(d.folderId ?? "").onChange((v) => {
+				d.folderId = v === "" || v === NEW_FOLDER ? null : v;
+				newFolder.settingEl.toggle(v === NEW_FOLDER);
+				if (v !== NEW_FOLDER) this.newFolderName = "";
+			});
+		});
+		const newFolder = new Setting(contentEl).setName("Nome nuova cartella").addText((t) => t.onChange((v) => (this.newFolderName = v)));
+		newFolder.settingEl.hide();
+
+		new Setting(contentEl).setName("Preferito").addToggle((t) => t.setValue(d.favorite).onChange((v) => (d.favorite = v)));
+
+		if (isLogin) {
+			new Setting(contentEl).setName("Username").addText((t) => {
+				t.inputEl.autocomplete = "off";
+				t.setValue(d.username).onChange((v) => (d.username = v));
+			});
+
+			let pwInput: HTMLInputElement;
+			new Setting(contentEl)
+				.setName("Password")
+				.addText((t) => {
+					pwInput = t.inputEl;
+					t.inputEl.type = "password";
+					t.inputEl.autocomplete = "new-password";
+					t.setValue(d.password).onChange((v) => (d.password = v));
+				})
+				.addExtraButton((b) =>
+					b
+						.setIcon("eye")
+						.setTooltip("Mostra/nascondi")
+						.onClick(() => (pwInput.type = pwInput.type === "password" ? "text" : "password")),
+				)
+				.addExtraButton((b) =>
+					b
+						.setIcon("dice")
+						.setTooltip("Genera password")
+						.onClick(() => {
+							d.password = generatePassword();
+							pwInput.value = d.password;
+							pwInput.type = "text";
+						}),
+				);
+
+			new Setting(contentEl)
+				.setName("Chiave TOTP")
+				.setDesc("Segreto base32 o URI otpauth://")
+				.addText((t) => {
+					t.inputEl.autocomplete = "off";
+					t.setValue(d.totp).onChange((v) => (d.totp = v.trim()));
+				});
+
+			new Setting(contentEl)
+				.setName("URL")
+				.setDesc("Uno per riga")
+				.addTextArea((t) => {
+					t.inputEl.rows = 2;
+					t.setValue(d.uris.join("\n")).onChange(
+						(v) =>
+							(d.uris = v
+								.split("\n")
+								.map((s) => s.trim())
+								.filter(Boolean)),
+					);
+				});
+		}
+
+		new Setting(contentEl).setName("Note").addTextArea((t) => {
+			t.inputEl.rows = 4;
+			t.setValue(d.notes).onChange((v) => (d.notes = v));
+		});
+
+		this.errorEl = contentEl.createDiv({ cls: "bitwarden-eu-error" });
+
+		const buttons = new Setting(contentEl);
+		if (this.cb.trash) {
+			let armed = false;
+			buttons.addButton((b) =>
+				b
+					.setButtonText("Sposta nel cestino")
+					.setWarning()
+					.onClick(async () => {
+						if (!armed) {
+							armed = true;
+							b.setButtonText("Conferma: sposta nel cestino");
+							return;
+						}
+						await this.run(() => this.cb.trash!());
+					}),
+			);
+		}
+		buttons.addButton((b) => b.setButtonText("Annulla").onClick(() => this.close()));
+		buttons.addButton((b) =>
+			b
+				.setButtonText("Salva")
+				.setCta()
+				.onClick(() => this.run(() => this.cb.save(d, this.newFolderName.trim() || null))),
+		);
+	}
+
+	private async run(action: () => Promise<void>): Promise<void> {
+		if (this.busy) return;
+		if (!this.draft.name.trim()) {
+			this.errorEl.setText("Il nome è obbligatorio");
+			return;
+		}
+		this.busy = true;
+		this.errorEl.setText("Salvataggio…");
+		try {
+			await action();
+			this.close();
+		} catch (e) {
+			this.errorEl.setText(e instanceof Error ? e.message : String(e));
+		} finally {
+			this.busy = false;
+		}
+	}
+
+	onClose(): void {
+		this.contentEl.empty();
 	}
 }

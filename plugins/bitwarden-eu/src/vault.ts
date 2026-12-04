@@ -1,4 +1,4 @@
-/** Turns an encrypted /sync response into decrypted, in-memory vault items. */
+/** Turns encrypted Bitwarden data into decrypted, in-memory vault items. */
 import { pick } from "./api";
 import { SymmetricKey, decryptRsa, decryptSymmetric, decryptToString } from "./crypto";
 
@@ -20,8 +20,10 @@ export interface VaultItem {
 	id: string;
 	type: CipherType;
 	name: string;
+	folderId?: string;
 	folder?: string;
 	organizationId?: string;
+	favorite: boolean;
 	username?: string;
 	password?: string;
 	totp?: string;
@@ -32,8 +34,23 @@ export interface VaultItem {
 	cardCode?: string;
 }
 
+export interface Folder {
+	id: string;
+	name: string;
+}
+
+/** The keys needed to decrypt and encrypt items. */
+export interface Keyring {
+	userKey: SymmetricKey;
+	orgKeys: Map<string, SymmetricKey>;
+}
+
 export interface DecryptResult {
 	items: VaultItem[];
+	/** Encrypted ciphers as returned by the server, by id: the base for updates. */
+	raw: Map<string, unknown>;
+	folders: Folder[];
+	keyring: Keyring;
 	/** Number of items that could not be decrypted (skipped). */
 	failed: number;
 }
@@ -43,9 +60,7 @@ async function dec(value: unknown, key: SymmetricKey): Promise<string | undefine
 	return decryptToString(value, key);
 }
 
-export async function decryptVault(sync: unknown, userKey: SymmetricKey): Promise<DecryptResult> {
-	const profile = pick(sync, "Profile");
-
+export async function buildKeyring(profile: unknown, userKey: SymmetricKey): Promise<Keyring> {
 	// Organization keys are RSA-encrypted with the account's private key.
 	const orgKeys = new Map<string, SymmetricKey>();
 	const orgs = pick<unknown[]>(profile, "Organizations") ?? [];
@@ -59,61 +74,79 @@ export async function decryptVault(sync: unknown, userKey: SymmetricKey): Promis
 			try {
 				orgKeys.set(id, SymmetricKey.fromBytes(await decryptRsa(encKey, pkcs8)));
 			} catch {
-				// Org key unavailable (e.g. pending invite): its items are skipped below.
+				// Org key unavailable (e.g. pending invite): its items are skipped.
 			}
 		}
 	}
+	return { userKey, orgKeys };
+}
 
-	const folders = new Map<string, string>();
-	for (const f of pick<unknown[]>(sync, "Folders") ?? []) {
+/** The key that encrypts a cipher's fields: its own item key if it has one, else the user or org key. */
+export async function cipherKey(raw: unknown, keyring: Keyring): Promise<SymmetricKey> {
+	const orgId = pick<string>(raw, "OrganizationId") ?? undefined;
+	const base = orgId ? keyring.orgKeys.get(orgId) : keyring.userKey;
+	if (!base) throw new Error("Chiave dell'organizzazione non disponibile");
+	const itemKey = pick<string>(raw, "Key");
+	return itemKey ? SymmetricKey.fromBytes(await decryptSymmetric(itemKey, base)) : base;
+}
+
+export async function decryptFolders(rawFolders: unknown[], userKey: SymmetricKey): Promise<Folder[]> {
+	const out: Folder[] = [];
+	for (const f of rawFolders) {
 		const id = pick<string>(f, "Id");
 		const name = pick<string>(f, "Name");
 		if (!id || !name) continue;
 		try {
-			folders.set(id, await decryptToString(name, userKey));
+			out.push({ id, name: await decryptToString(name, userKey) });
 		} catch {
 			/* ignore undecryptable folder names */
 		}
 	}
+	return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function decryptVault(sync: unknown, userKey: SymmetricKey): Promise<DecryptResult> {
+	const keyring = await buildKeyring(pick(sync, "Profile"), userKey);
+	const folders = await decryptFolders(pick<unknown[]>(sync, "Folders") ?? [], userKey);
 
 	const items: VaultItem[] = [];
+	const raw = new Map<string, unknown>();
 	let failed = 0;
 	for (const c of pick<unknown[]>(sync, "Ciphers") ?? []) {
 		if (pick(c, "DeletedDate")) continue;
 		try {
-			const item = await decryptCipher(c, userKey, orgKeys, folders);
-			if (item) items.push(item);
+			const item = await decryptCipher(c, keyring, folders);
+			if (item) {
+				items.push(item);
+				raw.set(item.id, c);
+			}
 		} catch {
 			failed++;
 		}
 	}
-	items.sort((a, b) => a.name.localeCompare(b.name));
-	return { items, failed };
+	sortItems(items);
+	return { items, raw, folders, keyring, failed };
 }
 
-async function decryptCipher(
-	c: unknown,
-	userKey: SymmetricKey,
-	orgKeys: Map<string, SymmetricKey>,
-	folders: Map<string, string>,
-): Promise<VaultItem | null> {
+export function sortItems(items: VaultItem[]): void {
+	items.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function decryptCipher(c: unknown, keyring: Keyring, folders: Folder[]): Promise<VaultItem | null> {
 	const id = pick<string>(c, "Id");
 	const type = pick<number>(c, "Type") as CipherType;
 	if (!id) return null;
-	const orgId = pick<string>(c, "OrganizationId") ?? undefined;
-	let key = orgId ? orgKeys.get(orgId) : userKey;
-	if (!key) throw new Error("Chiave dell'organizzazione non disponibile");
-	// Newer items carry their own key, wrapped by the user/org key.
-	const itemKey = pick<string>(c, "Key");
-	if (itemKey) key = SymmetricKey.fromBytes(await decryptSymmetric(itemKey, key));
+	const key = await cipherKey(c, keyring);
 
-	const folderId = pick<string>(c, "FolderId");
+	const folderId = pick<string>(c, "FolderId") ?? undefined;
 	const item: VaultItem = {
 		id,
 		type,
 		name: (await dec(pick(c, "Name"), key)) ?? "(senza nome)",
-		folder: folderId ? folders.get(folderId) : undefined,
-		organizationId: orgId,
+		folderId,
+		folder: folderId ? folders.find((f) => f.id === folderId)?.name : undefined,
+		organizationId: pick<string>(c, "OrganizationId") ?? undefined,
+		favorite: pick<boolean>(c, "Favorite") ?? false,
 		uris: [],
 		notes: await dec(pick(c, "Notes"), key),
 		fields: [],
