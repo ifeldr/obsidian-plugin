@@ -30,9 +30,22 @@ const context = await esbuild.context({
   outfile: "main.js",
 });
 
+// Command-line tool `bweu`, sharing the plugin's code. Bundled into one file for Node.
+const cli = await esbuild.context({
+  entryPoints: ["src/cli/main.ts"],
+  bundle: true,
+  platform: "node",
+  format: "cjs",
+  target: "node20",
+  banner: { js: "#!/usr/bin/env node" },
+  logLevel: "info",
+  outfile: "dist/bweu.cjs",
+});
+
 if (prod) {
   await context.rebuild();
+  await cli.rebuild();
   process.exit(0);
 } else {
-  await context.watch();
+  await Promise.all([context.watch(), cli.watch()]);
 }

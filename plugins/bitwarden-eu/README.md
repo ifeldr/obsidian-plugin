@@ -33,6 +33,60 @@ Funziona anche su Obsidian mobile.
 3. Decidi se salvare il `client_secret` (opzione *Ricorda client_secret*, disattiva di default). Se lo salvi finisce in chiaro in `.obsidian/plugins/bitwarden-eu/data.json`, quindi anche nei backup e in Obsidian Sync/iCloud/git del vault.
 4. Esegui *Bitwarden EU: Sblocca vault* e inserisci la master password.
 
+## Da terminale: `bweu`
+
+Lo stesso codice del plugin è disponibile come comando `bweu`, con le stesse funzioni di lettura e scrittura. Serve Node.js 20 o superiore.
+
+### Installazione
+
+```bash
+git clone https://github.com/ifeldr/obsidian-plugin.git   # oppure git pull se l'hai già
+cd obsidian-plugin
+npm install
+npm run build
+npm install -g ./plugins/bitwarden-eu
+bweu --help
+```
+
+### Primo accesso
+
+```bash
+bweu config --email tua@email.eu --client-id user.xxxxxxxx-xxxx-…
+eval "$(bweu unlock)"                 # bash/zsh: chiede client_secret e master password
+# PowerShell: $env:BWEU_SESSION = bweu unlock --raw
+```
+
+`bweu unlock` salva la sessione cifrata in `~/.config/bitwarden-eu/session.json` (su Windows in `%APPDATA%\bitwarden-eu`) e stampa la chiave per decifrarla, che vive solo nella variabile `BWEU_SESSION` della shell. Sul disco non finisce nulla in chiaro: né master password, né `client_secret`, né chiavi. Chiudendo la shell la chiave sparisce; `bweu lock` cancella anche il file.
+
+Per gli script si può evitare il prompt con `BW_CLIENTSECRET` e `--passwordenv NOME_VARIABILE` o `--passwordfile FILE`.
+
+### Comandi
+
+```bash
+bweu list                                  # tutti gli elementi (senza segreti)
+bweu list --search banca --json
+bweu get password "Posta"                  # id, nome esatto o testo che individua un solo elemento
+bweu get totp github.com
+bweu get item <id>                         # tutto l'elemento in JSON
+bweu get field:PIN "Banca"                 # campo personalizzato
+
+bweu create login --name "Forum" --username lorenzo --generate --uri https://forum.example.eu --folder Siti
+bweu create note --name "Codici di recupero" --notes - < codici.txt
+bweu edit "Forum" --password "nuova" --favorite
+bweu delete "Forum"                        # nel cestino, ripristinabile per 30 giorni
+
+bweu folders
+bweu generate --length 24
+bweu status
+bweu lock
+```
+
+Tutti i comandi accettano `--json`. Gli errori escono con codice 1 e un messaggio su stderr; se un nome corrisponde a più elementi, `bweu` elenca gli id tra cui scegliere.
+
+### Con Claude Code o altri agenti
+
+Sblocca il vault nella tua shell e avvia l'agente da quella stessa shell: erediterà `BWEU_SESSION` e potrà usare `bweu` senza mai vedere la master password. Ricorda che potrà comunque leggere le password con `bweu get password`, quindi digli di chiederti conferma prima di mostrarle o modificarle.
+
 ## Sicurezza
 
 - La master password non viene mai salvata: serve solo a derivare la chiave (PBKDF2-SHA256 o Argon2id, come configurato nel tuo account) e viene scartata subito.
@@ -67,6 +121,7 @@ Struttura del codice:
 | `src/session.ts` | Sblocco e sessione: token, sincronizzazione, creazione, modifica, cestino |
 | `src/writer.ts` | Costruzione delle richieste cifrate di creazione/modifica e generatore di password |
 | `src/totp.ts` | Generazione TOTP (RFC 6238) |
+| `src/cli/` | Comando `bweu`: argomenti, prompt, sessione cifrata su disco |
 | `src/main.ts`, `src/ui.ts`, `src/settings.ts` | Comandi, modali, scheda nel blocco `bitwarden`, impostazioni |
 
-I test (`test/`) cifrano dati nel formato Bitwarden con il modulo `node:crypto`, in modo indipendente dal codice del plugin, e verificano che il plugin li decritti correttamente; per la scrittura un server finto decritta con `node:crypto` quello che il plugin invia.
+I test (`test/`) cifrano dati nel formato Bitwarden con il modulo `node:crypto`, in modo indipendente dal codice del plugin, e verificano che il plugin li decritti correttamente; per la scrittura un server finto decritta con `node:crypto` quello che il plugin invia. `test/cli.test.ts` avvia `bweu` come processo separato contro un server HTTP locale e prova ogni comando.
