@@ -1,0 +1,23 @@
+{
+  "name": "bitwarden-eu",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Collega Obsidian al tuo vault Bitwarden sul cloud europeo (bitwarden.eu).",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "node esbuild.config.mjs production",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "hash-wasm": "4.12.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "builtin-modules": "4.0.0",
+    "esbuild": "0.25.0",
+    "obsidian": "1.8.7",
+    "typescript": "5.7.2",
+    "vitest": "3.0.5"
+  }
+}

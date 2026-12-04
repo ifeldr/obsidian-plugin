@@ -1,0 +1,13 @@
+{
+  "name": "obsidian-plugins",
+  "private": true,
+  "description": "Monorepo dei plugin Obsidian: una cartella per plugin sotto plugins/",
+  "workspaces": [
+    "plugins/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  }
+}
