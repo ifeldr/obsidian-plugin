@@ -7,7 +7,7 @@ import { KdfConfig, KdfType } from "./crypto";
 
 export interface HttpRequest {
 	url: string;
-	method: "GET" | "POST";
+	method: "GET" | "POST" | "PUT";
 	headers: Record<string, string>;
 	body?: string;
 }
@@ -157,5 +157,37 @@ export class BitwardenApi {
 			throw new BitwardenApiError(`Sincronizzazione fallita: ${errorMessage(res.json, `HTTP ${res.status}`)}`, res.status);
 		}
 		return res.json;
+	}
+
+	private async send(accessToken: string, method: "POST" | "PUT", path: string, body: unknown, what: string): Promise<unknown> {
+		const res = await this.http({
+			url: `${this.urls.api}${path}`,
+			method,
+			headers: { ...CLIENT_HEADERS, Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json; charset=utf-8" },
+			body: body === undefined ? undefined : JSON.stringify(body),
+		});
+		if (res.status < 200 || res.status >= 300) {
+			throw new BitwardenApiError(`${what} fallito: ${errorMessage(res.json, `HTTP ${res.status}`)}`, res.status);
+		}
+		return res.json;
+	}
+
+	/** Create an item in the personal vault. Returns the encrypted cipher as stored by the server. */
+	createCipher(accessToken: string, request: unknown): Promise<unknown> {
+		return this.send(accessToken, "POST", "/ciphers", request, "Creazione elemento");
+	}
+
+	/** Replace an item. The server rejects it if lastKnownRevisionDate is older than its copy. */
+	updateCipher(accessToken: string, id: string, request: unknown): Promise<unknown> {
+		return this.send(accessToken, "PUT", `/ciphers/${encodeURIComponent(id)}`, request, "Salvataggio elemento");
+	}
+
+	/** Move an item to the trash (restorable from the web vault for 30 days). */
+	async trashCipher(accessToken: string, id: string): Promise<void> {
+		await this.send(accessToken, "PUT", `/ciphers/${encodeURIComponent(id)}/delete`, undefined, "Eliminazione elemento");
+	}
+
+	createFolder(accessToken: string, encName: string): Promise<unknown> {
+		return this.send(accessToken, "POST", "/folders", { name: encName }, "Creazione cartella");
 	}
 }

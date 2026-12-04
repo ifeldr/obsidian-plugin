@@ -4,7 +4,7 @@ Monorepo con i plugin Obsidian di Lorenzo. Ogni plugin vive nella propria cartel
 
 | Plugin | Cartella | Descrizione |
 | --- | --- | --- |
-| Bitwarden EU | [`plugins/bitwarden-eu`](plugins/bitwarden-eu) | Cerca e usa le credenziali del vault Bitwarden (cloud europeo) dentro Obsidian |
+| Bitwarden EU | [`plugins/bitwarden-eu`](plugins/bitwarden-eu) | Legge, crea e modifica le credenziali del vault Bitwarden (cloud europeo) da Obsidian |
 
 ## Comandi
 

@@ -37,3 +37,12 @@
 .bitwarden-eu-status {
 	cursor: pointer;
 }
+
+.bitwarden-eu-error {
+	color: var(--text-error);
+	min-height: 1.5em;
+}
+
+.bitwarden-eu-edit textarea {
+	width: 100%;
+}

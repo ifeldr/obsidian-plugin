@@ -1,9 +1,9 @@
 {
   "id": "bitwarden-eu",
   "name": "Bitwarden EU",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minAppVersion": "1.4.0",
-  "description": "Cerca e usa le credenziali del tuo vault Bitwarden (cloud europeo bitwarden.eu) dentro Obsidian.",
+  "description": "Cerca, crea e modifica le credenziali del tuo vault Bitwarden (cloud europeo bitwarden.eu) da Obsidian.",
   "author": "Lorenzo",
   "isDesktopOnly": false
 }

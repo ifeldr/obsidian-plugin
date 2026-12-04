@@ -16,6 +16,12 @@ Collega Obsidian al tuo vault Bitwarden ospitato sul **cloud europeo** (`vault.b
 
   In lettura diventa una scheda con username, password mascherata, codice TOTP che si aggiorna e pulsanti *Copia*. Se il vault è bloccato mostra il pulsante *Sblocca*. Nessun segreto viene salvato nel file.
 - **Inserimento diretto**: username, link al sito, codice TOTP corrente o (se proprio serve) la password in chiaro nella posizione del cursore.
+- **Scrittura nel vault**:
+  - *Nuovo elemento*: crea un login (username, password con generatore, TOTP, URL, note, cartella, preferito) o una nota sicura. Puoi anche creare una cartella nuova al volo.
+  - *Nuovo elemento dalla selezione*: il testo selezionato nella nota diventa una nota sicura in Bitwarden e al suo posto viene inserita la scheda `bitwarden`.
+  - *Modifica o elimina elemento* (o il pulsante *Modifica* nella scheda): cambi i campi e salvi; *Sposta nel cestino* (con conferma) lo manda nel cestino di Bitwarden, da cui puoi ripristinarlo dalla web app per 30 giorni.
+  - Quando cambi una password, quella vecchia finisce nella cronologia password dell'elemento, come nelle app ufficiali.
+  - Se l'elemento è stato modificato altrove dopo l'ultima sincronizzazione, il salvataggio viene rifiutato: esegui *Sincronizza vault* e riprova.
 - **Blocco automatico** dopo 15 minuti di inattività (configurabile), blocco manuale dalla barra di stato (🔒/🔓).
 
 Funziona anche su Obsidian mobile.
@@ -30,14 +36,16 @@ Funziona anche su Obsidian mobile.
 ## Sicurezza
 
 - La master password non viene mai salvata: serve solo a derivare la chiave (PBKDF2-SHA256 o Argon2id, come configurato nel tuo account) e viene scartata subito.
-- Il vault decrittato resta solo in memoria e viene cancellato al blocco, alla chiusura di Obsidian o alla disattivazione del plugin.
+- Il vault decrittato e le chiavi restano solo in memoria e vengono cancellati al blocco, alla chiusura di Obsidian o alla disattivazione del plugin. Finché il vault è sbloccato resta in memoria anche il `client_secret`, per rinnovare l'accesso senza chiederlo di nuovo.
+- Ogni modifica viene cifrata in locale (AES-256-CBC + HMAC-SHA256) con la chiave dell'elemento, dell'organizzazione o dell'account, esattamente come fanno le app ufficiali: al server arrivano solo dati cifrati.
+- Quando modifichi un elemento, il plugin ricifra solo i campi cambiati e rimanda invariato tutto il resto (campi personalizzati, passkey, allegati, dati di carte e identità).
 - La chiave API permette di scaricare il vault **cifrato**: senza master password non si leggono i dati. Se pensi che sia stata esposta, ruotala dalla web app.
-- Accesso in sola lettura: il plugin non modifica il vault.
 
 ## Limiti attuali
 
-- Sola lettura (nessuna creazione o modifica di elementi).
-- Per vedere modifiche fatte altrove serve *Sincronizza vault*, che richiede di nuovo la master password (la chiave non viene tenuta tra una sessione e l'altra).
+- Si creano solo login e note sicure, e solo nel vault personale (non in un'organizzazione). Gli elementi delle organizzazioni si possono modificare se hai i permessi.
+- Di carte, identità e chiavi SSH si modificano solo nome, cartella, preferito e note; i campi personalizzati si leggono ma non si modificano.
+- Le modifiche fatte altrove compaiono dopo *Sincronizza vault* (non serve la master password finché il vault è sbloccato).
 - Codici Steam Guard non supportati.
 - Account con login SSO o Key Connector (senza master password) non supportati.
 
@@ -56,8 +64,9 @@ Struttura del codice:
 | `src/api.ts` | Client HTTP minimale (login con chiave API, prelogin, sync) e URL EU/US |
 | `src/crypto.ts` | KDF, HKDF, EncString AES-CBC+HMAC e RSA-OAEP con WebCrypto |
 | `src/vault.ts` | Decrittazione di elementi personali, di organizzazione e con chiave per-elemento |
-| `src/session.ts` | Flusso completo di sblocco |
+| `src/session.ts` | Sblocco e sessione: token, sincronizzazione, creazione, modifica, cestino |
+| `src/writer.ts` | Costruzione delle richieste cifrate di creazione/modifica e generatore di password |
 | `src/totp.ts` | Generazione TOTP (RFC 6238) |
 | `src/main.ts`, `src/ui.ts`, `src/settings.ts` | Comandi, modali, scheda nel blocco `bitwarden`, impostazioni |
 
-I test (`test/`) cifrano dati nel formato Bitwarden con il modulo `node:crypto`, in modo indipendente dal codice del plugin, e verificano che il plugin li decritti correttamente.
+I test (`test/`) cifrano dati nel formato Bitwarden con il modulo `node:crypto`, in modo indipendente dal codice del plugin, e verificano che il plugin li decritti correttamente; per la scrittura un server finto decritta con `node:crypto` quello che il plugin invia.

@@ -1,10 +1,11 @@
 import { Editor, MarkdownPostProcessorContext, MarkdownRenderChild, Notice, Plugin, requestUrl } from "obsidian";
 import { HttpFn } from "./api";
-import { unlockVault } from "./session";
+import { VaultSession, unlockVault } from "./session";
 import { BitwardenSettingTab, BitwardenSettings, DEFAULT_SETTINGS, serverUrls } from "./settings";
 import { generateTotp } from "./totp";
-import { FieldChoice, FieldKind, FieldSuggestModal, ItemSuggestModal, UnlockModal, describeItem, fieldChoices } from "./ui";
-import { VaultItem } from "./vault";
+import { FieldChoice, FieldKind, FieldSuggestModal, ItemEditModal, ItemSuggestModal, UnlockModal, describeItem, fieldChoices } from "./ui";
+import { CipherType, VaultItem } from "./vault";
+import { ItemDraft, draftFromItem, emptyDraft } from "./writer";
 
 const obsidianHttp: HttpFn = async (req) => {
 	const res = await requestUrl({ url: req.url, method: req.method, headers: req.headers, body: req.body, throw: false });
@@ -19,7 +20,7 @@ const obsidianHttp: HttpFn = async (req) => {
 
 export default class BitwardenPlugin extends Plugin {
 	settings: BitwardenSettings = { ...DEFAULT_SETTINGS };
-	private items: VaultItem[] | null = null;
+	private session: VaultSession | null = null;
 	private lockTimer: number | null = null;
 	private clipboardTimer: number | null = null;
 	private statusEl: HTMLElement | null = null;
@@ -36,7 +37,7 @@ export default class BitwardenPlugin extends Plugin {
 		this.addSettingTab(new BitwardenSettingTab(this.app, this));
 		this.statusEl = this.addStatusBarItem();
 		this.statusEl.addClass("bitwarden-eu-status");
-		this.statusEl.onClickEvent(() => (this.items ? this.lock() : void this.ensureUnlocked()));
+		this.statusEl.onClickEvent(() => (this.session ? this.lock() : void this.ensureUnlocked()));
 		this.updateStatus();
 
 		this.addRibbonIcon("key-round", "Bitwarden: cerca e copia", () => this.searchAndCopy());
@@ -76,6 +77,14 @@ export default class BitwardenPlugin extends Plugin {
 			editorCallback: (editor) => this.pickItem((item) => this.insertField(editor, item, "totp")),
 		});
 
+		this.addCommand({ id: "new-item", name: "Nuovo elemento", callback: () => void this.newItem() });
+		this.addCommand({
+			id: "new-item-from-selection",
+			name: "Nuovo elemento dalla selezione (diventa la nota sicura)",
+			editorCallback: (editor) => void this.newItem(editor),
+		});
+		this.addCommand({ id: "edit-item", name: "Modifica o elimina elemento", callback: () => this.pickItem((item) => this.editItem(item)) });
+
 		this.registerMarkdownCodeBlockProcessor("bitwarden", (source, el, ctx) => this.renderBlock(source, el, ctx));
 	}
 
@@ -96,14 +105,14 @@ export default class BitwardenPlugin extends Plugin {
 	// ---- lock state -------------------------------------------------------
 
 	isUnlocked(): boolean {
-		return this.items !== null;
+		return this.session !== null;
 	}
 
 	/** Reset the inactivity timer. */
 	touch(): void {
 		if (this.lockTimer !== null) window.clearTimeout(this.lockTimer);
 		this.lockTimer = null;
-		if (this.items && this.settings.autoLockMinutes > 0) {
+		if (this.session && this.settings.autoLockMinutes > 0) {
 			this.lockTimer = window.setTimeout(() => {
 				this.lock();
 				new Notice("Bitwarden: vault bloccato per inattività");
@@ -112,7 +121,8 @@ export default class BitwardenPlugin extends Plugin {
 	}
 
 	lock(silent = false): void {
-		this.items = null;
+		this.session?.close();
+		this.session = null;
 		if (this.lockTimer !== null) window.clearTimeout(this.lockTimer);
 		this.lockTimer = null;
 		this.updateStatus();
@@ -121,8 +131,8 @@ export default class BitwardenPlugin extends Plugin {
 	}
 
 	private updateStatus(): void {
-		this.statusEl?.setText(this.items ? "🔓 Bitwarden" : "🔒 Bitwarden");
-		this.statusEl?.setAttr("aria-label", this.items ? "Clic per bloccare" : "Clic per sbloccare");
+		this.statusEl?.setText(this.session ? "🔓 Bitwarden" : "🔒 Bitwarden");
+		this.statusEl?.setAttr("aria-label", this.session ? "Clic per bloccare" : "Clic per sbloccare");
 	}
 
 	private refreshBlocks(): void {
@@ -139,7 +149,7 @@ export default class BitwardenPlugin extends Plugin {
 
 	/** Prompt for the master password if needed. Resolves true once unlocked. */
 	ensureUnlocked(): Promise<boolean> {
-		if (this.items) {
+		if (this.session) {
 			this.touch();
 			return Promise.resolve(true);
 		}
@@ -170,7 +180,7 @@ export default class BitwardenPlugin extends Plugin {
 		const notice = new Notice("Bitwarden: sblocco in corso…", 0);
 		try {
 			const s = this.settings;
-			const result = await unlockVault(obsidianHttp, serverUrls(s), {
+			const session = await unlockVault(obsidianHttp, serverUrls(s), {
 				email: s.email,
 				clientId: s.clientId,
 				clientSecret,
@@ -178,12 +188,12 @@ export default class BitwardenPlugin extends Plugin {
 				deviceId: s.deviceId,
 				deviceName: "Obsidian",
 			});
-			this.items = result.items;
+			this.session = session;
 			this.updateStatus();
 			this.touch();
 			this.refreshBlocks();
-			const skipped = result.failed ? ` (${result.failed} non decrittabili)` : "";
-			new Notice(`Bitwarden: vault sbloccato, ${result.items.length} elementi${skipped}`);
+			const skipped = session.failed ? ` (${session.failed} non decrittabili)` : "";
+			new Notice(`Bitwarden: vault sbloccato, ${session.items.length} elementi${skipped}`);
 			return true;
 		} catch (e) {
 			new Notice(`Bitwarden: ${e instanceof Error ? e.message : String(e)}`, 8000);
@@ -194,21 +204,75 @@ export default class BitwardenPlugin extends Plugin {
 	}
 
 	private async resync(): Promise<void> {
-		// Re-syncing needs the master password again because the decrypted key is not kept.
-		this.lock(true);
-		await this.ensureUnlocked();
+		if (!this.session) {
+			await this.ensureUnlocked();
+			return;
+		}
+		try {
+			await this.session.refresh();
+			this.touch();
+			this.refreshBlocks();
+			new Notice(`Bitwarden: vault sincronizzato, ${this.session.items.length} elementi`);
+		} catch (e) {
+			new Notice(`Bitwarden: ${e instanceof Error ? e.message : String(e)}`, 8000);
+		}
+	}
+
+	// ---- writing ----------------------------------------------------------
+
+	private async saveDraft(draft: ItemDraft, newFolderName: string | null, id: string | null): Promise<VaultItem> {
+		const session = this.session;
+		if (!session) throw new Error("Vault bloccato");
+		if (newFolderName) draft.folderId = (await session.createFolder(newFolderName)).id;
+		const item = id ? await session.update(id, draft) : await session.create(draft);
+		this.touch();
+		this.refreshBlocks();
+		return item;
+	}
+
+	/** Open the editor for a new item. From an editor, the selection becomes the note and the card is inserted. */
+	async newItem(editor?: Editor): Promise<void> {
+		if (!(await this.ensureUnlocked()) || !this.session) return;
+		const draft = emptyDraft(editor ? CipherType.SecureNote : CipherType.Login);
+		const selection = editor?.getSelection() ?? "";
+		if (selection) {
+			draft.notes = selection;
+			draft.name = selection.split("\n")[0].slice(0, 60);
+		}
+		new ItemEditModal(this.app, draft, this.session.folders, true, {
+			save: async (d, folder) => {
+				const item = await this.saveDraft(d, folder, null);
+				new Notice(`Bitwarden: “${item.name}” creato`);
+				if (editor) this.insertBlock(editor, item);
+			},
+		}).open();
+	}
+
+	editItem(item: VaultItem): void {
+		if (!this.session) return;
+		new ItemEditModal(this.app, draftFromItem(item), this.session.folders, false, {
+			save: async (d, folder) => {
+				const saved = await this.saveDraft(d, folder, item.id);
+				new Notice(`Bitwarden: “${saved.name}” salvato`);
+			},
+			trash: async () => {
+				await this.session?.trash(item.id);
+				this.refreshBlocks();
+				new Notice(`Bitwarden: “${item.name}” spostato nel cestino`);
+			},
+		}).open();
 	}
 
 	// ---- actions ----------------------------------------------------------
 
 	getItem(id: string): VaultItem | undefined {
-		return this.items?.find((i) => i.id === id);
+		return this.session?.getItem(id);
 	}
 
 	private pickItem(onPick: (item: VaultItem) => void): void {
 		void this.ensureUnlocked().then((ok) => {
-			if (!ok || !this.items) return;
-			new ItemSuggestModal(this.app, this.items, (item) => {
+			if (!ok || !this.session) return;
+			new ItemSuggestModal(this.app, this.session.items, (item) => {
 				this.touch();
 				onPick(item);
 			}).open();
@@ -283,7 +347,7 @@ export default class BitwardenPlugin extends Plugin {
 		}
 	}
 
-	private insertBlock(editor: Editor, item: VaultItem): void {
+	insertBlock(editor: Editor, item: VaultItem): void {
 		// Only the item id and a readable label are written to the note: no secrets.
 		editor.replaceSelection("```bitwarden\n" + `id: ${item.id}\n` + `# ${describeItem(item).replace(/\n/g, " ")}\n` + "```\n");
 	}
@@ -343,7 +407,10 @@ class BitwardenBlock extends MarkdownRenderChild {
 			card.createDiv({ text: "Elemento non trovato nel vault (eliminato o non sincronizzato)", cls: "bitwarden-eu-muted" });
 			return;
 		}
-		card.createDiv({ text: item.name, cls: "bitwarden-eu-title" });
+		const head = card.createDiv({ cls: "bitwarden-eu-row" });
+		head.createSpan({ text: item.name, cls: "bitwarden-eu-title bitwarden-eu-value" });
+		const edit = head.createEl("button", { text: "Modifica" });
+		edit.onclick = () => this.plugin.editItem(item);
 		if (item.folder) card.createDiv({ text: item.folder, cls: "bitwarden-eu-muted" });
 
 		for (const choice of fieldChoices(item)) {

@@ -1,6 +1,6 @@
 {
   "name": "bitwarden-eu",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Collega Obsidian al tuo vault Bitwarden sul cloud europeo (bitwarden.eu).",
   "scripts": {
