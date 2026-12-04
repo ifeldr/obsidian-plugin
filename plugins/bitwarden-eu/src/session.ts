@@ -3,7 +3,7 @@
  * items in memory only, and performs reads and writes against the server.
  */
 import { BitwardenApi, BitwardenApiError, HttpFn, ServerUrls, pick } from "./api";
-import { decryptUserKey, deriveMasterKey, encryptString } from "./crypto";
+import { SymmetricKey, decryptUserKey, deriveMasterKey, encryptString } from "./crypto";
 import { CipherType, DecryptResult, Folder, Keyring, VaultItem, cipherKey, decryptCipher, decryptVault, sortItems } from "./vault";
 import { ItemDraft, buildCipherRequest } from "./writer";
 
@@ -16,7 +16,7 @@ export interface Credentials {
 	deviceName: string;
 }
 
-interface Login {
+export interface Login {
 	clientId: string;
 	clientSecret: string;
 	deviceId: string;
@@ -121,6 +121,17 @@ export class VaultSession {
 		return folder;
 	}
 
+	/** Everything needed to resume this session in another process (see resumeVault). Secret: store only encrypted. */
+	exportState(): SessionState {
+		const k = this.keyring.userKey;
+		return {
+			...this.login,
+			userKey: Array.from(k.macKey ? new Uint8Array([...k.encKey, ...k.macKey]) : k.encKey),
+			accessToken: this.accessToken,
+			expiresAt: this.expiresAt,
+		};
+	}
+
 	/** Best-effort wipe of key material. */
 	close(): void {
 		this.keyring.userKey.encKey.fill(0);
@@ -156,4 +167,33 @@ export async function unlockVault(http: HttpFn, urls: ServerUrls, cred: Credenti
 		Date.now() + token.expiresIn * 1000,
 		data,
 	);
+}
+
+export interface SessionState extends Login {
+	userKey: number[];
+	accessToken: string;
+	expiresAt: number;
+}
+
+/** Resume an unlocked session from exportState(): syncs again, no master password needed. */
+export async function resumeVault(http: HttpFn, urls: ServerUrls, state: SessionState): Promise<VaultSession> {
+	const api = new BitwardenApi(http, urls);
+	let { accessToken, expiresAt } = state;
+	const login = async () => {
+		const t = await api.loginWithApiKey(state.clientId, state.clientSecret, state.deviceId, state.deviceName);
+		accessToken = t.accessToken;
+		expiresAt = Date.now() + t.expiresIn * 1000;
+	};
+	if (Date.now() > expiresAt - 60_000) await login();
+	let sync: unknown;
+	try {
+		sync = await api.sync(accessToken);
+	} catch (e) {
+		if (!(e instanceof BitwardenApiError && e.status === 401)) throw e;
+		await login();
+		sync = await api.sync(accessToken);
+	}
+	const data = await decryptVault(sync, SymmetricKey.fromBytes(new Uint8Array(state.userKey)));
+	const { clientId, clientSecret, deviceId, deviceName } = state;
+	return new VaultSession(api, { clientId, clientSecret, deviceId, deviceName }, accessToken, expiresAt, data);
 }
